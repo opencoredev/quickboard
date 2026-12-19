@@ -1,5 +1,5 @@
 import { httpRouter } from "convex/server";
-import { httpAction } from "./_generated/server";
+import { httpAction, type ActionCtx } from "./_generated/server";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 
@@ -491,11 +491,19 @@ function parseMermaidToElements(
   return elements;
 }
 
-async function handleToolCall(
-  ctx: {
-    runMutation: (ref: unknown, args: unknown) => Promise<unknown>;
-    runQuery: (ref: unknown, args: unknown) => Promise<unknown>;
-  },
+async function handleToolCall(...args: Parameters<typeof tryToolCall>) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const result = await tryToolCall(...args);
+    if (result !== null) return result;
+  }
+  return {
+    content: [{ type: "text", text: "Board changed during edit. Please retry." }],
+    isError: true,
+  };
+}
+
+async function tryToolCall(
+  ctx: Pick<ActionCtx, "runMutation" | "runQuery">,
   toolName: string,
   args: Record<string, unknown>,
   siteUrl: string,
@@ -600,11 +608,13 @@ async function handleToolCall(
           };
         }
 
-        const parsed = JSON.parse(
-          (board as { elements: string }).elements,
-        );
-        // If it's a tldraw snapshot (object with 'store'), start fresh
-        const existingElements = Array.isArray(parsed) ? parsed : [];
+        const existingElements: unknown = JSON.parse(board.elements);
+        if (!Array.isArray(existingElements)) {
+          return {
+            content: [{ type: "text", text: "Cannot add elements to a canvas snapshot." }],
+            isError: true,
+          };
+        }
         const newElements: Record<string, unknown>[] = [];
 
         if (args.elements && Array.isArray(args.elements)) {
@@ -635,11 +645,13 @@ async function handleToolCall(
         }
 
         const allElements = [...existingElements, ...newElements];
-        await ctx.runMutation(api.boards.update, {
+        const saved = await ctx.runMutation(api.boards.update, {
           id: boardId as Id<"boards">,
+          expectedElements: board.elements,
           elements: JSON.stringify(allElements),
           secret,
         });
+        if (saved === false) return null;
 
         return {
           content: [
@@ -753,11 +765,13 @@ async function handleToolCall(
           ...updates,
         };
 
-        await ctx.runMutation(api.boards.update, {
+        const saved = await ctx.runMutation(api.boards.update, {
           id: boardId as Id<"boards">,
+          expectedElements: board.elements,
           elements: JSON.stringify(elements),
           secret,
         });
+        if (saved === false) return null;
 
         return {
           content: [
@@ -811,11 +825,13 @@ async function handleToolCall(
           (el) => !idSet.has(el.id as string),
         );
 
-        await ctx.runMutation(api.boards.update, {
+        const saved = await ctx.runMutation(api.boards.update, {
           id: boardId as Id<"boards">,
+          expectedElements: board.elements,
           elements: JSON.stringify(filtered),
           secret,
         });
+        if (saved === false) return null;
 
         return {
           content: [
@@ -920,21 +936,7 @@ http.route({
         const toolArgs =
           ((params as { arguments?: Record<string, unknown> })
             .arguments as Record<string, unknown>) ?? {};
-        result = await handleToolCall(
-          ctx as unknown as {
-            runMutation: (
-              ref: unknown,
-              args: unknown,
-            ) => Promise<unknown>;
-            runQuery: (
-              ref: unknown,
-              args: unknown,
-            ) => Promise<unknown>;
-          },
-          toolName,
-          toolArgs,
-          webUrl,
-        );
+        result = await handleToolCall(ctx, toolName, toolArgs, webUrl);
         break;
       }
 
