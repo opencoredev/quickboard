@@ -16,6 +16,7 @@
   "devDependencies": {
     "@quickboard/config": "workspace:*",
     "@types/node": "^24.3.0",
+    "convex-test": "0.0.41",
     "typescript": "^5"
   }
 }
