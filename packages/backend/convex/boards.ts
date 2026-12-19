@@ -49,6 +49,7 @@ export const update = mutation({
     elements: v.string(),
     secret: v.optional(v.string()),
     appState: v.optional(v.string()),
+    expectedElements: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const board = await ctx.db.get(args.id);
@@ -57,11 +58,17 @@ export const update = mutation({
     if (args.secret && board.secret && board.secret !== args.secret) {
       throw new Error("Invalid secret");
     }
+    // MCP edits are derived from an earlier read. Compare inside the write
+    // transaction so a stale edit can be retried without losing another edit.
+    if (args.expectedElements !== undefined && args.expectedElements !== board.elements) {
+      return false;
+    }
     await ctx.db.patch(args.id, {
       elements: args.elements,
       ...(args.appState !== undefined && { appState: args.appState }),
       lastModified: Date.now(),
     });
+    return null;
   },
 });
 
